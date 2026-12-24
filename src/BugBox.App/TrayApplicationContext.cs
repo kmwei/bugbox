@@ -36,7 +36,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _tray = new NotifyIcon
         {
             Text = "BugBox 正在记录",
-            Icon = SystemIcons.Application,
+            Icon = AppAssets.AppIcon,
             Visible = true,
             ContextMenuStrip = menu
         };

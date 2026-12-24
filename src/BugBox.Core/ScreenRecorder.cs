@@ -33,7 +33,7 @@ public sealed class ScreenRecorder : IScreenRecorder
         if (hwnd == IntPtr.Zero)
             return null;
 
-        if (!GetWindowRect(hwnd, out var rect))
+        if (!TryGetVisibleRect(hwnd, out var rect))
             return null;
 
         var width = Math.Max(0, rect.Right - rect.Left);
@@ -47,7 +47,11 @@ public sealed class ScreenRecorder : IScreenRecorder
         using var bitmap = new Bitmap(width, height);
         using (var g = Graphics.FromImage(bitmap))
         {
-            g.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(width, height));
+            var hdc = g.GetHdc();
+            var printed = PrintWindow(hwnd, hdc, 2);
+            g.ReleaseHdc(hdc);
+            if (!printed)
+                g.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(width, height));
         }
 
         using var scaled = Scale(bitmap, 960);
@@ -119,7 +123,27 @@ public sealed class ScreenRecorder : IScreenRecorder
     private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
+    private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
+    [SupportedOSPlatform("windows")]
+    private static bool TryGetVisibleRect(IntPtr hwnd, out RECT rect)
+    {
+        var size = Marshal.SizeOf<RECT>();
+        if (DwmGetWindowAttribute(hwnd, 9, out rect, size) == 0 &&
+            rect.Right - rect.Left >= 8 &&
+            rect.Bottom - rect.Top >= 8)
+        {
+            return true;
+        }
+
+        return GetWindowRect(hwnd, out rect);
+    }
+
+    [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hWnd, char[] lpString, int nMaxCount);
