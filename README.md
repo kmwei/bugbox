@@ -65,15 +65,25 @@ Demo, about 26 seconds: recording, hotkey freeze, redaction preview, screenshot 
 
 ## 运行 / How to run
 
-需要 Windows 10/11 和 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)（`8.0.100` 或更新的 8.0 功能带）。桌面程序目标为 `net8.0-windows`。
+需要 Windows 10/11。从源码运行时还需要 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)（`8.0.100` 或更新的 8.0 功能带）。桌面程序目标为 `net8.0-windows`。
 
-Requires Windows 10/11 and the .NET 8 SDK.
+Requires Windows 10/11. Running from source also needs the .NET 8 SDK.
+
+免安装包：下载 GitHub Release 里的 `BugBox-win-x64.zip`，解压后运行 `BugBox.exe`。同一目录里的 `bugbox-mcp.exe` 是 MCP 服务器。这个包自带运行时，不需要先安装 SDK。
+
+Portable build: download `BugBox-win-x64.zip` from the GitHub Release, unzip it, and run `BugBox.exe`. `bugbox-mcp.exe` in the same folder is the MCP server. The zip includes the runtime, so the SDK does not need to be installed.
 
 ```powershell
 cd BugBox
 dotnet restore
 dotnet build
 dotnet run --project src/BugBox.App
+```
+
+本地打免安装包 / Build the portable zip locally:
+
+```powershell
+./scripts/publish-portable.ps1
 ```
 
 启动后：
