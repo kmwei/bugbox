@@ -39,7 +39,9 @@ internal static class CliApp
             Usage:
               bugbox record [--seconds N]     Record process/CPU/memory into the local buffer
               bugbox preview                  Show the redaction preview. Does not write an export
-              bugbox capture [--yes]          Preview, then export Markdown + JSON after confirmation
+              bugbox capture [--yes] [--confirm-screenshots]
+                                              Preview, then export after confirmation.
+                                              Screenshots are omitted unless --confirm-screenshots is also set.
               bugbox status                   Show buffer and capture status
               bugbox mcp                      Run the stdio MCP server
 
@@ -101,8 +103,9 @@ internal static class CliApp
     private static int Preview(string[] args)
     {
         using var recorder = LoadRecorderForCapture();
-        var preview = recorder.CreatePreview();
-        PrintPreview(preview, showOriginal: args.Contains("--original"));
+        var scene = recorder.FreezeScene();
+        var preview = recorder.CreatePreview(scene);
+        PrintPreview(preview, scene, showOriginal: args.Contains("--original"));
         Console.WriteLine();
         Console.WriteLine("Preview only. Nothing was written.");
         return 0;
@@ -111,8 +114,9 @@ internal static class CliApp
     private static int Capture(string[] args)
     {
         using var recorder = LoadRecorderForCapture();
-        var preview = recorder.CreatePreview();
-        PrintPreview(preview, showOriginal: false);
+        var scene = recorder.FreezeScene();
+        var preview = recorder.CreatePreview(scene);
+        PrintPreview(preview, scene, showOriginal: false);
 
         var confirmed = args.Contains("--yes") || args.Contains("-y");
         if (!confirmed)
@@ -129,8 +133,25 @@ internal static class CliApp
             return 0;
         }
 
-        var frames = recorder.ScreenCaptureEnabled ? recorder.GetScreenFrames() : Array.Empty<ScreenFrame>();
-        var result = IncidentExport.WriteConfirmedExport(preview, frames);
+        var screenshotDecision = ScreenshotExportDecision.Omit;
+        if (scene.Frames.Count > 0)
+        {
+            var screensConfirmed = args.Contains("--confirm-screenshots");
+            if (!args.Contains("--yes") && !args.Contains("-y"))
+            {
+                Console.Write($"This frozen scene has {scene.Frames.Count} screenshot(s). Write them into the export? [y/N] ");
+                var screenAnswer = Console.ReadLine();
+                screensConfirmed = string.Equals(screenAnswer, "y", StringComparison.OrdinalIgnoreCase)
+                                   || string.Equals(screenAnswer, "yes", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (screensConfirmed)
+                screenshotDecision = ScreenshotExportDecision.Include();
+            else
+                Console.WriteLine("Screenshots were not confirmed and will not be written.");
+        }
+
+        var result = IncidentExport.WriteConfirmedExport(preview, scene.Frames, screenshotDecision);
         Console.WriteLine("Wrote:");
         Console.WriteLine("  " + result.MarkdownPath);
         Console.WriteLine("  " + result.JsonPath);
@@ -182,9 +203,11 @@ internal static class CliApp
         return recorder;
     }
 
-    private static void PrintPreview(RedactionPreview preview, bool showOriginal)
+    private static void PrintPreview(RedactionPreview preview, FrozenScene scene, bool showOriginal)
     {
         Console.WriteLine("=== Redaction preview (review before export) ===");
+        Console.WriteLine("Frozen at: " + scene.FrozenAt.ToString("O"));
+        Console.WriteLine("Screenshots in frozen scene: " + scene.Frames.Count);
         if (preview.Report.Hits.Count == 0)
             Console.WriteLine("No sensitive patterns matched.");
         else

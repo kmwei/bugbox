@@ -151,4 +151,47 @@ public sealed class BugBoxSettings
     public bool ScreenCaptureEnabled { get; set; }
     public int WindowSeconds { get; set; } = 60;
     public int SampleIntervalMs { get; set; } = 1000;
+    public int PersistIntervalMs { get; set; } = 5000;
+}
+
+public sealed class CoverRect
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+}
+
+public sealed class FrozenScene
+{
+    public DateTimeOffset FrozenAt { get; set; }
+    public BufferSnapshot Buffer { get; set; } = new();
+    public IncidentDocument Document { get; set; } = new();
+    public List<ScreenFrame> Frames { get; set; } = new();
+}
+
+public sealed class ScreenshotExportDecision
+{
+    public bool Confirmed { get; set; }
+    public Dictionary<string, List<CoverRect>> CoversBySha256 { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public static ScreenshotExportDecision Omit { get; } = new() { Confirmed = false };
+
+    public static ScreenshotExportDecision Include(IReadOnlyDictionary<string, List<CoverRect>>? covers = null)
+    {
+        var decision = new ScreenshotExportDecision { Confirmed = true };
+        if (covers == null)
+            return decision;
+        foreach (var kv in covers)
+            decision.CoversBySha256[kv.Key] = kv.Value.Select(CloneCover).ToList();
+        return decision;
+    }
+
+    private static CoverRect CloneCover(CoverRect cover) => new()
+    {
+        X = cover.X,
+        Y = cover.Y,
+        Width = cover.Width,
+        Height = cover.Height
+    };
 }

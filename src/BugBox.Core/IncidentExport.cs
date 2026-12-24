@@ -150,26 +150,47 @@ public static class IncidentExport
         };
     }
 
-    public static ExportResult WriteConfirmedExport(RedactionPreview preview, IReadOnlyList<ScreenFrame>? frames = null)
+    public static ExportResult WriteConfirmedExport(
+        RedactionPreview preview,
+        IReadOnlyList<ScreenFrame>? frames = null,
+        ScreenshotExportDecision? screenshots = null)
     {
         var stamp = preview.Redacted.CapturedAt.UtcDateTime.ToString("yyyyMMdd-HHmmss");
         var dir = Path.Combine(BugBoxPaths.CapturesDirectory, stamp);
         Directory.CreateDirectory(dir);
 
-        var screenDir = Path.Combine(dir, "screens");
-        if (frames != null && frames.Count > 0)
+        var includeScreenshots = screenshots?.Confirmed == true && frames != null && frames.Count > 0;
+        if (includeScreenshots)
         {
-            Directory.CreateDirectory(screenDir);
+            Directory.CreateDirectory(Path.Combine(dir, "screens"));
             var index = 1;
-            foreach (var frame in frames)
+            foreach (var frame in frames!)
             {
+                screenshots!.CoversBySha256.TryGetValue(frame.Sha256, out var covers);
+                var prepared = ImageRedactor.ApplyCovers(frame, covers);
                 var name = $"screens/{index:000}.jpg";
-                File.WriteAllBytes(Path.Combine(dir, name), frame.JpegBytes);
-                var info = preview.Redacted.ScreenChanges.FirstOrDefault(s => s.Sha256 == frame.Sha256 && s.FileName == null);
+                File.WriteAllBytes(Path.Combine(dir, name), prepared.JpegBytes);
+                var info = preview.Redacted.ScreenChanges.FirstOrDefault(s =>
+                    string.Equals(s.Sha256, frame.Sha256, StringComparison.OrdinalIgnoreCase) && s.FileName == null);
                 if (info != null)
+                {
                     info.FileName = name;
+                    info.Sha256 = prepared.Sha256;
+                    info.Width = prepared.Width;
+                    info.Height = prepared.Height;
+                }
                 index++;
             }
+            preview.Redacted.Notes.Add("Screenshots were reviewed and confirmed before they were written.");
+            preview.Markdown = ToMarkdown(preview.Redacted);
+            preview.Json = ToJson(preview.Redacted);
+        }
+        else if (frames != null && frames.Count > 0)
+        {
+            foreach (var info in preview.Redacted.ScreenChanges)
+                info.FileName = null;
+            preview.Redacted.Notes.Add("Screenshots were frozen with this incident but were not written because they were not separately confirmed.");
+            preview.Redacted.Summary.ScreenChangeCount = preview.Redacted.ScreenChanges.Count;
             preview.Markdown = ToMarkdown(preview.Redacted);
             preview.Json = ToJson(preview.Redacted);
         }
