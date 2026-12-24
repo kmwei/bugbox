@@ -69,9 +69,9 @@ Demo, about 26 seconds: recording, hotkey freeze, redaction preview, screenshot 
 
 Requires Windows 10/11. Running from source also needs the .NET 8 SDK.
 
-免安装包：下载 GitHub Release 里的 `BugBox-win-x64.zip`，解压后运行 `BugBox.exe`。同一目录里的 `bugbox-mcp.exe` 是 MCP 服务器。这个包自带运行时，不需要先安装 SDK。
+免安装包：下载 GitHub Release 里的 `BugBox-win-x64.zip`，解压后运行 `BugBox.exe`。同一目录里的 `bugbox-mcp.exe` 是 MCP 服务器；命令行在 `cli\bugbox.exe`。这个包自带运行时，不需要先安装 SDK。
 
-Portable build: download `BugBox-win-x64.zip` from the GitHub Release, unzip it, and run `BugBox.exe`. `bugbox-mcp.exe` in the same folder is the MCP server. The zip includes the runtime, so the SDK does not need to be installed.
+Portable build: download `BugBox-win-x64.zip` from the GitHub Release, unzip it, and run `BugBox.exe`. `bugbox-mcp.exe` in the same folder is the MCP server, and the command-line tool is `cli\bugbox.exe`. The zip includes the runtime, so the SDK does not need to be installed.
 
 ```powershell
 cd BugBox

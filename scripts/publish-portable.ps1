@@ -32,10 +32,13 @@ if ($LASTEXITCODE -ne 0) { throw 'BugBox app publish failed.' }
 dotnet publish (Join-Path $repoRoot 'src\BugBox.Mcp\BugBox.Mcp.csproj') @publishArgs
 if ($LASTEXITCODE -ne 0) { throw 'BugBox MCP publish failed.' }
 
-dotnet publish (Join-Path $repoRoot 'src\BugBox.Cli\BugBox.Cli.csproj') @publishArgs
+# Windows treats BugBox.exe and bugbox.exe as the same file. Keep the CLI in its own folder
+# so the desktop app is not overwritten.
+$cliDir = Join-Path $stage 'cli'
+dotnet publish (Join-Path $repoRoot 'src\BugBox.Cli\BugBox.Cli.csproj') -c $Configuration -r $Runtime --self-contained true -p:PublishSingleFile=false -o $cliDir
 if ($LASTEXITCODE -ne 0) { throw 'BugBox CLI publish failed.' }
 
-$required = @('BugBox.exe', 'bugbox-mcp.exe', 'bugbox.exe', 'bugbox-logo.png')
+$required = @('BugBox.exe', 'bugbox-mcp.exe', 'bugbox-logo.png', 'cli\bugbox.exe')
 foreach ($name in $required) {
     $path = Join-Path $stage $name
     if (-not (Test-Path $path)) {
