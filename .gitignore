@@ -1,0 +1,46 @@
+## .NET
+bin/
+obj/
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+*.user
+*.userosscache
+*.suo
+*.userprefs
+*.rsuser
+*.sln.docstates
+project.lock.json
+project.fragment.lock.json
+*.nupkg
+*.snupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
+*.nuget.props
+*.nuget.targets
+
+## Build / test
+TestResults/
+[Tt]est[Rr]esult*/
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+*.log
+
+## IDE
+.vs/
+.idea/
+*.DotSettings.user
+*.swp
+
+## Local BugBox data — never commit captures or machine snapshots
+captures/
+export-preview/
+buffer-snapshot.json
+settings.json
+latest-capture.txt
+recorder.pid
+*.dmp
