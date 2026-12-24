@@ -12,54 +12,112 @@ internal sealed class PreviewForm : Form
     private readonly PictureBox _picture;
     private readonly ListBox _frameList;
     private readonly Label _screenHint;
+    private readonly Panel _screensHost;
     private readonly Dictionary<string, List<CoverRect>> _covers = new(StringComparer.OrdinalIgnoreCase);
     private Point? _dragStart;
     private Rectangle _dragRect;
     private int _frameIndex;
+    private Button? _markdownTab;
+    private Button? _jsonTab;
+    private Button? _screensTab;
 
     public PreviewForm(RedactionPreview preview, FrozenScene scene)
     {
         _preview = preview;
         _scene = scene;
         Text = "导出前请检查脱敏预览";
-        Width = 980;
-        Height = 740;
+        Width = 1040;
+        Height = 760;
         StartPosition = FormStartPosition.CenterParent;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = UiTheme.BodyFont;
+        BackColor = UiTheme.Canvas;
+        Icon = AppAssets.AppIcon;
 
         var hits = preview.Report.Hits.Count == 0
             ? "未匹配到用户名、路径或令牌等敏感模式。仍请快速浏览一遍。"
             : "已替换：" + string.Join("，", preview.Report.Hits.Select(h => $"{h.Key} × {h.Value}"));
 
-        var header = new Label
+        var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 72,
-            Padding = new Padding(12, 10, 12, 0),
-            Text = "现场已冻结于 " + scene.FrozenAt.ToLocalTime().ToString("HH:mm:ss") +
-                   "。下面是即将写入磁盘的脱敏内容。确认前不会导出，也不会上传。\n" + hits
+            Height = 92,
+            BackColor = UiTheme.Header,
+            Padding = new Padding(16, 12, 16, 10)
         };
+        var logo = new PictureBox
+        {
+            Image = AppAssets.Logo,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(44, 44),
+            Location = new Point(16, 22)
+        };
+        var title = new Label
+        {
+            Text = "现场已冻结  " + scene.FrozenAt.ToLocalTime().ToString("HH:mm:ss"),
+            Font = new Font("Segoe UI Semibold", 13f),
+            ForeColor = Color.White,
+            AutoSize = true,
+            Location = new Point(72, 14)
+        };
+        var hint = new Label
+        {
+            Text = "下面是即将写入磁盘的脱敏内容。确认前不会导出，也不会上传。\n" + hits,
+            ForeColor = Color.FromArgb(196, 206, 214),
+            AutoSize = true,
+            Location = new Point(72, 40)
+        };
+        header.Controls.Add(logo);
+        header.Controls.Add(title);
+        header.Controls.Add(hint);
+
+        var notable = IncidentTimeline.Build(scene.Document);
+        var timelineBar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 36,
+            BackColor = UiTheme.Surface,
+            Padding = new Padding(16, 8, 16, 6)
+        };
+        var timelineText = notable.Count == 0
+            ? "这次冻结的现场没有重要事件。"
+            : "冻结现场的重要事件：" + string.Join("  ·  ", notable.Take(4).Select(item => item.At.ToLocalTime().ToString("HH:mm:ss") + " " + item.Title));
+        timelineBar.Controls.Add(new Label
+        {
+            Text = timelineText,
+            Dock = DockStyle.Fill,
+            ForeColor = UiTheme.Ink,
+            AutoEllipsis = true
+        });
 
         var tabs = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 40,
-            Padding = new Padding(12, 4, 12, 4)
+            Height = 48,
+            Padding = new Padding(12, 8, 12, 6),
+            BackColor = UiTheme.Canvas
         };
-        var markdownTab = new Button { Text = "Markdown", AutoSize = true };
-        var jsonTab = new Button { Text = "JSON", AutoSize = true };
-        var screensTab = new Button { Text = "截图", AutoSize = true };
-        _showOriginal = new CheckBox { Text = "显示未脱敏原文（仅本机查看）", AutoSize = true };
-        markdownTab.Click += (_, _) => ShowMarkdown();
-        jsonTab.Click += (_, _) => ShowJson();
-        screensTab.Click += (_, _) => ShowScreens();
+        _markdownTab = new Button { Text = "Markdown" };
+        _jsonTab = new Button { Text = "JSON" };
+        _screensTab = new Button { Text = "截图" };
+        UiTheme.StyleSecondaryButton(_markdownTab);
+        UiTheme.StyleSecondaryButton(_jsonTab);
+        UiTheme.StyleSecondaryButton(_screensTab);
+        _showOriginal = new CheckBox
+        {
+            Text = "显示未脱敏原文（仅本机查看）",
+            AutoSize = true,
+            Margin = new Padding(12, 8, 0, 0)
+        };
+        _markdownTab.Click += (_, _) => ShowMarkdown();
+        _jsonTab.Click += (_, _) => ShowJson();
+        _screensTab.Click += (_, _) => ShowScreens();
         _showOriginal.CheckedChanged += (_, _) =>
         {
             if (_view is { Visible: true }) ShowMarkdown();
         };
-        tabs.Controls.Add(markdownTab);
-        tabs.Controls.Add(jsonTab);
-        tabs.Controls.Add(screensTab);
+        tabs.Controls.Add(_markdownTab);
+        tabs.Controls.Add(_jsonTab);
+        tabs.Controls.Add(_screensTab);
         tabs.Controls.Add(_showOriginal);
 
         _view = new TextBox
@@ -68,24 +126,32 @@ internal sealed class PreviewForm : Form
             Multiline = true,
             ScrollBars = ScrollBars.Both,
             ReadOnly = true,
-            Font = new Font("Consolas", 9.5f),
-            WordWrap = false
+            Font = UiTheme.MonoFont,
+            WordWrap = false,
+            BorderStyle = BorderStyle.None,
+            BackColor = UiTheme.Surface
         };
 
-        var screensHost = new Panel { Dock = DockStyle.Fill, Visible = false, Name = "screensHost" };
-        _frameList = new ListBox { Dock = DockStyle.Left, Width = 220 };
+        _screensHost = new Panel { Dock = DockStyle.Fill, Visible = false, Name = "screensHost", BackColor = UiTheme.Surface };
+        _frameList = new ListBox
+        {
+            Dock = DockStyle.Left,
+            Width = 280,
+            BorderStyle = BorderStyle.None,
+            BackColor = Color.FromArgb(246, 248, 250)
+        };
         _frameList.SelectedIndexChanged += (_, _) =>
         {
             _frameIndex = Math.Max(0, _frameList.SelectedIndex);
             LoadCurrentFrame();
         };
 
-        var screenRight = new Panel { Dock = DockStyle.Fill };
+        var screenRight = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface };
         _screenHint = new Label
         {
             Dock = DockStyle.Top,
             Height = 48,
-            Padding = new Padding(8, 8, 8, 0),
+            Padding = new Padding(12, 10, 12, 0),
             Text = scene.Frames.Count == 0
                 ? "这次冻结的现场没有截图。"
                 : "拖动鼠标遮盖敏感区域。截图只有在你单独确认后才会写入导出。"
@@ -94,19 +160,21 @@ internal sealed class PreviewForm : Form
         {
             Dock = DockStyle.Bottom,
             Height = 36,
-            Padding = new Padding(8, 8, 8, 0),
+            Padding = new Padding(12, 8, 12, 0),
             Text = "我已查看这些截图，确认将（已遮盖的）截图写入本次导出",
             Enabled = scene.Frames.Count > 0,
             Checked = false
         };
-        var undo = new Button { Text = "撤销上一处遮盖", Dock = DockStyle.Bottom, Height = 32 };
+        var undo = new Button { Text = "撤销上一处遮盖", Dock = DockStyle.Bottom, Height = 34 };
+        UiTheme.StyleSecondaryButton(undo);
+        undo.Dock = DockStyle.Bottom;
         undo.Click += (_, _) => UndoCover();
 
         _picture = new PictureBox
         {
             Dock = DockStyle.Fill,
             SizeMode = PictureBoxSizeMode.Zoom,
-            BackColor = Color.FromArgb(32, 32, 32)
+            BackColor = Color.FromArgb(28, 32, 38)
         };
         _picture.MouseDown += PictureOnMouseDown;
         _picture.MouseMove += PictureOnMouseMove;
@@ -117,25 +185,29 @@ internal sealed class PreviewForm : Form
         screenRight.Controls.Add(undo);
         screenRight.Controls.Add(_confirmScreenshots);
         screenRight.Controls.Add(_screenHint);
-        screensHost.Controls.Add(screenRight);
-        screensHost.Controls.Add(_frameList);
+        _screensHost.Controls.Add(screenRight);
+        _screensHost.Controls.Add(_frameList);
 
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = 48,
+            Height = 56,
             FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(12, 8, 12, 8)
+            Padding = new Padding(12, 10, 12, 10),
+            BackColor = UiTheme.Surface
         };
-        var export = new Button { Text = "确认导出", AutoSize = true, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var export = new Button { Text = "确认导出", DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel };
+        UiTheme.StylePrimaryButton(export);
+        UiTheme.StyleSecondaryButton(cancel);
         buttons.Controls.Add(export);
         buttons.Controls.Add(cancel);
 
         Controls.Add(_view);
-        Controls.Add(screensHost);
+        Controls.Add(_screensHost);
         Controls.Add(buttons);
         Controls.Add(tabs);
+        Controls.Add(timelineBar);
         Controls.Add(header);
 
         AcceptButton = export;
@@ -156,31 +228,49 @@ internal sealed class PreviewForm : Form
 
     public bool ScreenshotsConfirmed => _confirmScreenshots.Checked;
 
-    private Panel ScreensHost => Controls.OfType<Panel>().First(p => p.Name == "screensHost");
+    private void HighlightTab(Button? active)
+    {
+        foreach (var tab in new[] { _markdownTab, _jsonTab, _screensTab })
+        {
+            if (tab == null) continue;
+            var on = tab == active;
+            tab.BackColor = on ? UiTheme.Teal : UiTheme.Surface;
+            tab.ForeColor = on ? Color.White : UiTheme.Ink;
+        }
+    }
 
     private void ShowMarkdown()
     {
-        ScreensHost.Visible = false;
+        _screensHost.Visible = false;
         _view.Visible = true;
         _view.Text = _showOriginal.Checked ? _preview.OriginalMarkdown : _preview.Markdown;
+        _view.HideSelection = true;
+        _view.Select(0, 0);
         _view.BringToFront();
+        HighlightTab(_markdownTab);
+        _markdownTab?.Focus();
     }
 
     private void ShowJson()
     {
-        ScreensHost.Visible = false;
+        _screensHost.Visible = false;
         _view.Visible = true;
         _view.Text = _showOriginal.Checked
             ? JsonUtil.Serialize(_preview.Original)
             : _preview.Json;
+        _view.HideSelection = true;
+        _view.Select(0, 0);
         _view.BringToFront();
+        HighlightTab(_jsonTab);
+        _jsonTab?.Focus();
     }
 
     private void ShowScreens()
     {
         _view.Visible = false;
-        ScreensHost.Visible = true;
-        ScreensHost.BringToFront();
+        _screensHost.Visible = true;
+        _screensHost.BringToFront();
+        HighlightTab(_screensTab);
         LoadCurrentFrame();
     }
 

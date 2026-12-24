@@ -1,10 +1,41 @@
 # BugBox
 
+<p align="center">
+  <img src="assets/bugbox-logo.png" alt="BugBox logo" width="96" height="96">
+</p>
+
 本地 Windows「电脑崩溃黑匣子」。在后台保留最近约 60 秒的本机活动；出问题时按热键，得到一份可供 AI 阅读的诊断包。
 
 A local Windows “computer crash black box”. BugBox keeps the last ~60 seconds of activity on **your** machine. When something goes wrong, press a hotkey and export a diagnostic package an AI can read.
 
 BugBox 只记录你自己的电脑。没有服务器，没有 LLM API，不上传。导出文件留在磁盘上，直到你自己决定是否分享。
+
+---
+
+## 界面与演示 / Interface and demo
+
+主窗口显示记录状态、CPU / 内存历史图，以及最近缓冲区里的重要事件时间线（进程启动和退出、CPU 升高、崩溃、已捕获的屏幕变化）。热键 **Ctrl+Shift+B** 会立刻冻结现场，并打开脱敏预览；截图可拖动遮盖，确认后才写入导出。
+
+The main window shows recording status, CPU and memory history for the recent buffer, and a timeline of notable events: process starts and exits, CPU spikes, crashes, and captured screen changes. **Ctrl+Shift+B** freezes the scene and opens the redaction preview. Screenshots can be covered, and they are written only after a separate confirmation.
+
+下面的截图和演示都来自本机真实运行。演示窗口只显示专门准备的 BugBox demo 内容；导出路径里的本机账户名已替换为 `%LOCALAPPDATA%`。
+
+These screenshots and the demo were captured from a real run on this machine. The demo window shows only a prepared BugBox demo surface. The local account name in the export path was replaced with `%LOCALAPPDATA%`.
+
+![BugBox 主窗口：CPU 与内存历史、重要事件时间线](docs/media/bugbox-main.png)
+
+![开启屏幕记录后的主窗口](docs/media/bugbox-recording.png)
+
+![冻结后的脱敏预览](docs/media/bugbox-preview.png)
+
+![预览中拖动遮盖截图](docs/media/bugbox-screenshot-cover.png)
+
+![确认导出后的结果](docs/media/bugbox-exported.png)
+
+演示（约 26 秒）：记录、热键冻结、脱敏预览、截图遮盖、确认导出。  
+Demo, about 26 seconds: recording, hotkey freeze, redaction preview, screenshot cover, and export.
+
+![BugBox 演示](docs/media/bugbox-demo.gif)
 
 ---
 
@@ -147,7 +178,9 @@ Claude Desktop 示例：
 dotnet test
 ```
 
-覆盖环形缓冲区、导出格式、脱敏、热键冻结、截图确认，以及 MCP 握手。
+覆盖环形缓冲区、导出格式、脱敏、热键冻结、截图确认、CPU / 内存历史与重要事件时间线，以及 MCP 握手。
+
+Covers the ring buffer, export format, redaction, hotkey freeze, screenshot confirmation, CPU and memory history, the notable-event timeline, and the MCP handshake.
 
 ---
 
