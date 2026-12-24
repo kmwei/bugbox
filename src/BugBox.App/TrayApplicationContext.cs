@@ -56,16 +56,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _captureOpen = true;
         try
         {
-            var preview = _recorder.CreatePreview();
-            using var dialog = new PreviewForm(preview);
+            var scene = _recorder.FreezeScene();
+            var preview = _recorder.CreatePreview(scene);
+            using var dialog = new PreviewForm(preview, scene);
             var result = dialog.ShowDialog(_mainForm);
             if (result != DialogResult.OK)
                 return;
 
-            var frames = _recorder.ScreenCaptureEnabled
-                ? _recorder.GetScreenFrames()
-                : Array.Empty<ScreenFrame>();
-            var exported = IncidentExport.WriteConfirmedExport(preview, frames);
+            var exported = IncidentExport.WriteConfirmedExport(preview, scene.Frames, dialog.ScreenshotDecision);
             MessageBox.Show(
                 _mainForm,
                 "已导出到：\n" + exported.Directory,

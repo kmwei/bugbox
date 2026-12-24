@@ -13,6 +13,7 @@ public static class SettingsStore
                 {
                     if (loaded.WindowSeconds <= 0) loaded.WindowSeconds = 60;
                     if (loaded.SampleIntervalMs < 250) loaded.SampleIntervalMs = 1000;
+                    if (loaded.PersistIntervalMs < 1000) loaded.PersistIntervalMs = 5000;
                     return loaded;
                 }
             }

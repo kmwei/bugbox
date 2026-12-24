@@ -12,6 +12,8 @@ public sealed class RecorderService : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private bool _screenEnabled;
+    private DateTimeOffset _lastPersistAt = DateTimeOffset.MinValue;
+    private int _persistBusy;
 
     public RecorderService(BugBoxSettings? settings = null, IScreenRecorder? screenRecorder = null)
     {
@@ -22,10 +24,13 @@ public sealed class RecorderService : IDisposable
         _screens = new TimedRingBuffer<ScreenFrame>(window);
         _screenRecorder = screenRecorder ?? new ScreenRecorder();
         _screenEnabled = _settings.ScreenCaptureEnabled;
+        if (_settings.PersistIntervalMs < 1000)
+            _settings.PersistIntervalMs = 5000;
     }
 
     public bool IsRecording => _loop != null && !_loop.IsCompleted;
     public int WindowSeconds => _settings.WindowSeconds;
+    public int PersistIntervalMs => _settings.PersistIntervalMs;
     public bool ScreenCaptureSupported => _screenRecorder.IsSupported;
 
     public bool ScreenCaptureEnabled
@@ -64,7 +69,8 @@ public sealed class RecorderService : IDisposable
         }
         catch { /* ignore */ }
 
-        try { PersistSnapshot(); } catch { /* ignore */ }
+        try { PersistSnapshot(force: true); } catch { /* ignore */ }
+        WaitForPersist();
     }
 
     public BufferSnapshot GetBuffer()
@@ -100,18 +106,58 @@ public sealed class RecorderService : IDisposable
     public IReadOnlyList<ScreenFrame> GetScreenFrames()
     {
         var now = IsRecording ? DateTimeOffset.UtcNow : (_screens.LatestAt() ?? DateTimeOffset.UtcNow);
-        return _screens.Snapshot(now);
+        return _screens.Snapshot(now).Select(ImageRedactor.Clone).ToList();
     }
 
-    public IncidentDocument AssembleIncident()
+    public FrozenScene FreezeScene()
     {
+        var frozenAt = DateTimeOffset.UtcNow;
         var buffer = GetBuffer();
+        var frames = GetScreenFrames().Select(ImageRedactor.Clone).ToList();
+        buffer.RecordedAt = frozenAt;
+        buffer.Recording = false;
+        var document = AssembleIncident(buffer, frozenAt);
+        document.Notes.Insert(0, "Incident scene frozen at " + frozenAt.ToString("O") + ". Later samples and screenshots are not part of this capture.");
+        return new FrozenScene
+        {
+            FrozenAt = frozenAt,
+            Buffer = buffer,
+            Frames = frames,
+            Document = document
+        };
+    }
+
+    public IncidentDocument AssembleIncident() => AssembleIncident(GetBuffer(), DateTimeOffset.UtcNow);
+
+    public RedactionPreview CreatePreview() => IncidentExport.BuildPreview(FreezeScene().Document);
+
+    public RedactionPreview CreatePreview(FrozenScene scene) => IncidentExport.BuildPreview(scene.Document);
+
+    public void PersistSnapshot() => PersistSnapshot(force: true);
+
+    public static BufferSnapshot? TryLoadPersistedSnapshot()
+    {
+        try
+        {
+            if (!File.Exists(BugBoxPaths.BufferSnapshotPath))
+                return null;
+            return JsonUtil.Deserialize<BufferSnapshot>(File.ReadAllText(BugBoxPaths.BufferSnapshotPath));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public void Dispose() => Stop();
+
+    private IncidentDocument AssembleIncident(BufferSnapshot buffer, DateTimeOffset capturedAt)
+    {
         var notes = new List<string>(buffer.Notes);
         var lookback = TimeSpan.FromSeconds(_settings.WindowSeconds) + TimeSpan.FromMinutes(2);
         var events = DiagnosticCollectors.CollectEvents(lookback, notes);
         var crashes = DiagnosticCollectors.CollectCrashes(lookback, notes);
         var timeline = buffer.Samples;
-        var capturedAt = DateTimeOffset.UtcNow;
 
         return new IncidentDocument
         {
@@ -142,30 +188,6 @@ public sealed class RecorderService : IDisposable
             Notes = notes
         };
     }
-
-    public RedactionPreview CreatePreview() => IncidentExport.BuildPreview(AssembleIncident());
-
-    public void PersistSnapshot()
-    {
-        var snapshot = GetBuffer();
-        JsonUtil.WriteAtomic(BugBoxPaths.BufferSnapshotPath, JsonUtil.Serialize(snapshot));
-    }
-
-    public static BufferSnapshot? TryLoadPersistedSnapshot()
-    {
-        try
-        {
-            if (!File.Exists(BugBoxPaths.BufferSnapshotPath))
-                return null;
-            return JsonUtil.Deserialize<BufferSnapshot>(File.ReadAllText(BugBoxPaths.BufferSnapshotPath));
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    public void Dispose() => Stop();
 
     private async Task LoopAsync(CancellationToken token)
     {
@@ -205,8 +227,46 @@ public sealed class RecorderService : IDisposable
                 _screens.Add(frame.At, frame);
         }
 
-        PersistSnapshot();
+        PersistSnapshot(force: false);
         Updated?.Invoke();
+    }
+
+    private void PersistSnapshot(bool force)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!force && _lastPersistAt != DateTimeOffset.MinValue &&
+            (now - _lastPersistAt).TotalMilliseconds < _settings.PersistIntervalMs)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _persistBusy, 1, 0) != 0)
+            return;
+
+        _lastPersistAt = now;
+        var snapshot = GetBuffer();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                JsonUtil.WriteAtomic(BugBoxPaths.BufferSnapshotPath, JsonUtil.Serialize(snapshot));
+            }
+            catch
+            {
+                // Keep recording if a snapshot write fails.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _persistBusy, 0);
+            }
+        });
+    }
+
+    private void WaitForPersist()
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (Volatile.Read(ref _persistBusy) != 0 && DateTime.UtcNow < deadline)
+            Thread.Sleep(20);
     }
 
     private List<string> BuildNotes()
@@ -219,6 +279,7 @@ public sealed class RecorderService : IDisposable
             notes.Add("This process is not running on Windows, so event logs, crash dumps, global hotkeys, and screen capture are unavailable.");
         if (!ScreenCaptureEnabled)
             notes.Add("Screen recording is off.");
+        notes.Add("Process start/exit detection samples the process list about once per second, so a process that starts and exits between samples can be missed. ETW is not used.");
         return notes;
     }
 

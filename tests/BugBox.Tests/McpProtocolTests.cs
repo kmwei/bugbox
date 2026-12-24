@@ -12,7 +12,39 @@ public class McpProtocolTests
         var response = McpProtocol.Handle(request) as JsonObject;
         Assert.NotNull(response);
         Assert.Equal("bugbox", response!["result"]!["serverInfo"]!["name"]!.GetValue<string>());
+        Assert.Equal("2024-11-05", response["result"]!["protocolVersion"]!.GetValue<string>());
         Assert.NotNull(response["result"]!["capabilities"]!["tools"]);
+    }
+
+    [Fact]
+    public void Initialize_echoes_a_supported_handshake_version()
+    {
+        var request = JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""");
+        var response = McpProtocol.Handle(request) as JsonObject;
+        Assert.Equal("2025-11-25", response!["result"]!["protocolVersion"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Discover_advertises_the_current_protocol()
+    {
+        var request = JsonNode.Parse("""{"jsonrpc":"2.0","id":"discover-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}""");
+        var response = McpProtocol.Handle(request) as JsonObject;
+        Assert.Equal("complete", response!["result"]!["resultType"]!.GetValue<string>());
+        var versions = response["result"]!["supportedVersions"]!.AsArray().Select(v => v!.GetValue<string>()).ToList();
+        Assert.Contains("2026-07-28", versions);
+        Assert.Equal("bugbox", response["result"]!["_meta"]!["io.modelcontextprotocol/serverInfo"]!["name"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Modern_tools_list_includes_cache_fields()
+    {
+        var request = JsonNode.Parse("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}""");
+        var response = McpProtocol.Handle(request) as JsonObject;
+        Assert.Equal("complete", response!["result"]!["resultType"]!.GetValue<string>());
+        Assert.Equal(0, response["result"]!["ttlMs"]!.GetValue<int>());
+        Assert.Equal("private", response["result"]!["cacheScope"]!.GetValue<string>());
+        var tools = response["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToList();
+        Assert.Contains("bugbox_status", tools);
     }
 
     [Fact]

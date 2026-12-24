@@ -1,15 +1,38 @@
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace BugBox.Core;
 
 /// <summary>
 /// Local stdio MCP server. Reads newline-delimited JSON-RPC from stdin and writes replies to stdout.
+/// Supports the 2026-07-28 discover handshake and the older initialize handshake.
 /// </summary>
 public static class McpProtocol
 {
-    public const string ProtocolVersion = "2024-11-05";
+    public const string ModernProtocolVersion = "2026-07-28";
+    public const string LatestHandshakeVersion = "2025-11-25";
+    public const string ProtocolVersion = LatestHandshakeVersion;
+
+    public static readonly string[] HandshakeProtocolVersions =
+    [
+        "2024-11-05",
+        "2025-03-26",
+        "2025-06-18",
+        "2025-11-25"
+    ];
+
+    public static readonly string[] SupportedProtocolVersions =
+    [
+        "2024-11-05",
+        "2025-03-26",
+        "2025-06-18",
+        "2025-11-25",
+        "2026-07-28"
+    ];
+
+    private const string ProtocolVersionMetaKey = "io.modelcontextprotocol/protocolVersion";
+    private const string ServerInfoMetaKey = "io.modelcontextprotocol/serverInfo";
+    private const int UnsupportedProtocolVersion = -32022;
 
     public static async Task RunStdioAsync(CancellationToken cancellationToken = default)
     {
@@ -50,22 +73,36 @@ public static class McpProtocol
         var method = obj["method"]?.GetValue<string>();
         var id = obj["id"];
         var isNotification = id is null;
+        var paramsObj = obj["params"] as JsonObject;
+        var modern = IsModernRequest(method, paramsObj);
 
         if (string.IsNullOrEmpty(method))
             return isNotification ? null : Error(id, -32600, "Missing method");
 
         try
         {
+            if (modern && method != "initialize")
+            {
+                var requested = ReadProtocolVersion(paramsObj);
+                if (!string.IsNullOrEmpty(requested) && requested != ModernProtocolVersion)
+                    return isNotification ? null : UnsupportedVersion(id, requested);
+            }
+
             return method switch
             {
-                "initialize" => Result(id, InitializeResult()),
+                "initialize" => Result(id, InitializeResult(paramsObj)),
                 "notifications/initialized" => null,
                 "initialized" => null,
-                "ping" => Result(id, new JsonObject()),
-                "tools/list" => Result(id, ToolsList()),
-                "tools/call" => Result(id, ToolsCall(obj["params"] as JsonObject)),
-                "resources/list" => Result(id, new JsonObject { ["resources"] = new JsonArray() }),
-                "prompts/list" => Result(id, new JsonObject { ["prompts"] = new JsonArray() }),
+                "server/discover" => Result(id, DiscoverResult()),
+                "ping" => Result(id, modern ? Complete() : new JsonObject()),
+                "tools/list" => Result(id, ToolsList(modern)),
+                "tools/call" => Result(id, ToolsCall(paramsObj, modern)),
+                "resources/list" => Result(id, modern
+                    ? Cacheable(new JsonObject { ["resources"] = new JsonArray() })
+                    : new JsonObject { ["resources"] = new JsonArray() }),
+                "prompts/list" => Result(id, modern
+                    ? Cacheable(new JsonObject { ["prompts"] = new JsonArray() })
+                    : new JsonObject { ["prompts"] = new JsonArray() }),
                 _ => isNotification ? null : Error(id, -32601, "Method not found: " + method)
             };
         }
@@ -75,31 +112,70 @@ public static class McpProtocol
         }
     }
 
-    private static JsonObject InitializeResult() => new()
+    private static bool IsModernRequest(string? method, JsonObject? paramsObj)
     {
-        ["protocolVersion"] = ProtocolVersion,
+        if (string.Equals(method, "server/discover", StringComparison.Ordinal))
+            return true;
+        var version = ReadProtocolVersion(paramsObj);
+        return version == ModernProtocolVersion;
+    }
+
+    private static string? ReadProtocolVersion(JsonObject? paramsObj)
+    {
+        var meta = paramsObj?["_meta"] as JsonObject;
+        return meta?[ProtocolVersionMetaKey]?.GetValue<string>();
+    }
+
+    private static JsonObject InitializeResult(JsonObject? paramsObj)
+    {
+        var requested = paramsObj?["protocolVersion"]?.GetValue<string>();
+        var negotiated = HandshakeProtocolVersions.Contains(requested)
+            ? requested!
+            : LatestHandshakeVersion;
+
+        return new JsonObject
+        {
+            ["protocolVersion"] = negotiated,
+            ["capabilities"] = new JsonObject
+            {
+                ["tools"] = new JsonObject()
+            },
+            ["serverInfo"] = ServerInfo(),
+            ["instructions"] = Instructions()
+        };
+    }
+
+    private static JsonObject DiscoverResult() => new()
+    {
+        ["resultType"] = "complete",
+        ["supportedVersions"] = new JsonArray(SupportedProtocolVersions.Select(v => (JsonNode)v).ToArray()),
         ["capabilities"] = new JsonObject
         {
             ["tools"] = new JsonObject()
         },
-        ["serverInfo"] = new JsonObject
+        ["_meta"] = new JsonObject
         {
-            ["name"] = "bugbox",
-            ["version"] = "1.0.0"
+            [ServerInfoMetaKey] = ServerInfo()
         },
-        ["instructions"] = "BugBox is a local diagnostic black box. Tools return the recent 60-second buffer and the latest exported capture from this machine. Data stays on disk."
+        ["instructions"] = Instructions(),
+        ["ttlMs"] = 0,
+        ["cacheScope"] = "private"
     };
 
-    private static JsonObject ToolsList() => new()
+    private static JsonObject ToolsList(bool modern)
     {
-        ["tools"] = new JsonArray
+        var result = new JsonObject
         {
-            Tool("bugbox_status", "Show whether a local BugBox recorder is writing a buffer, and where captures are stored."),
-            Tool("bugbox_recent_buffer", "Read the last ~60 seconds of process, CPU, and memory activity. Sensitive values are redacted."),
-            Tool("bugbox_latest_capture", "Read the latest user-confirmed incident export as Markdown and JSON. Returns an error if nothing has been exported yet."),
-            Tool("bugbox_list_captures", "List local incident export folders. Captures stay on this machine.")
-        }
-    };
+            ["tools"] = new JsonArray
+            {
+                Tool("bugbox_status", "Show whether a local BugBox recorder is writing a buffer, and where captures are stored."),
+                Tool("bugbox_recent_buffer", "Read the last ~60 seconds of process, CPU, and memory activity. Sensitive values are redacted."),
+                Tool("bugbox_latest_capture", "Read the latest user-confirmed incident export as Markdown and JSON. Returns an error if nothing has been exported yet."),
+                Tool("bugbox_list_captures", "List local incident export folders. Captures stay on this machine.")
+            }
+        };
+        return modern ? Cacheable(result) : result;
+    }
 
     private static JsonObject Tool(string name, string description) => new()
     {
@@ -113,7 +189,7 @@ public static class McpProtocol
         }
     };
 
-    private static JsonObject ToolsCall(JsonObject? paramsObj)
+    private static JsonObject ToolsCall(JsonObject? paramsObj, bool modern)
     {
         var name = paramsObj?["name"]?.GetValue<string>() ?? "";
         var text = name switch
@@ -125,7 +201,7 @@ public static class McpProtocol
             _ => throw new InvalidOperationException("Unknown tool: " + name)
         };
 
-        return new JsonObject
+        var result = new JsonObject
         {
             ["content"] = new JsonArray
             {
@@ -137,6 +213,9 @@ public static class McpProtocol
             },
             ["isError"] = false
         };
+        if (modern)
+            result["resultType"] = "complete";
+        return result;
     }
 
     private static string StatusText()
@@ -194,6 +273,25 @@ public static class McpProtocol
         return string.Join("\n", dirs);
     }
 
+    private static JsonObject ServerInfo() => new()
+    {
+        ["name"] = "bugbox",
+        ["version"] = "1.0.0"
+    };
+
+    private static string Instructions() =>
+        "BugBox is a local diagnostic black box. Tools return the recent 60-second buffer and the latest exported capture from this machine. Data stays on disk.";
+
+    private static JsonObject Complete() => new() { ["resultType"] = "complete" };
+
+    private static JsonObject Cacheable(JsonObject result)
+    {
+        result["resultType"] = "complete";
+        result["ttlMs"] = 0;
+        result["cacheScope"] = "private";
+        return result;
+    }
+
     private static JsonObject Result(JsonNode? id, JsonNode result) => new()
     {
         ["jsonrpc"] = "2.0",
@@ -209,6 +307,22 @@ public static class McpProtocol
         {
             ["code"] = code,
             ["message"] = message
+        }
+    };
+
+    private static JsonObject UnsupportedVersion(JsonNode? id, string requested) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = id?.DeepClone(),
+        ["error"] = new JsonObject
+        {
+            ["code"] = UnsupportedProtocolVersion,
+            ["message"] = "Unsupported protocol version",
+            ["data"] = new JsonObject
+            {
+                ["supported"] = new JsonArray(SupportedProtocolVersions.Select(v => (JsonNode)v).ToArray()),
+                ["requested"] = requested
+            }
         }
     };
 }
